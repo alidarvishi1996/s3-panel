@@ -143,7 +143,10 @@
         // -------------------------
         $("#uploadBtn").click(function(){
             const fileInput = $("#fileInput")[0];
-            const folderInput = $('input[name="folder"]').val();
+            const prefix = $('#uploadForm input[name="prefix"]').val();
+            const folder = $('#uploadForm input[name="folder"]').val().trim().replace(/^\/+|\/+$/g, "");
+            const current = prefix && !prefix.endsWith("/") ? prefix + "/" : prefix;
+            const target = folder ? current + folder + "/" : current;
 
             if(!fileInput || !fileInput.files || !fileInput.files.length){
                 $("#customAlert").text("Please select a file before uploading.").removeClass("d-none").addClass("show");
@@ -152,7 +155,7 @@
 
             $("#customAlert").addClass("d-none").removeClass("show");
             $("#uploadFileName").text(fileInput.files[0].name);
-            $("#uploadTargetPath").text(folderInput || "/");
+            $("#uploadTargetPath").text(target || "/");
             $("#uploadConfirmModal").modal("show");
         });
 

@@ -49,7 +49,7 @@ def all_buckets():
 @login_required
 def list_objects(bucket_name):
     s3 = get_s3_client()
-    prefix = request.args.get("prefix") or request.form.get("prefix", "").strip()
+    prefix = request.args.get("prefix") or request.form.get("prefix", "")
     user_info = get_user_type(session["access_key"], session["secret_key"], session["endpoint_url"])
 
     if request.method == "POST" and "file" in request.files:
@@ -67,7 +67,7 @@ def list_objects(bucket_name):
 
         key_parts = []
         if prefix:
-            key_parts.append(prefix.rstrip("/"))
+            key_parts.append(prefix.removesuffix("/"))
         if folder:
             key_parts.append(folder)
         key_parts.append(file.filename)
@@ -119,6 +119,11 @@ def list_objects(bucket_name):
     )
 
 
+def _parent_prefix(key):
+    # S3 keys are literal strings, including spaces and repeated separators.
+    return key[:key.rfind("/") + 1]
+
+
 @object_bp.route("/buckets/<bucket_name>/objects/download/<path:key>")
 @login_required
 def download_object(bucket_name, key):
@@ -140,16 +145,16 @@ def download_object(bucket_name, key):
         if body is not None:
             body.close()
         flash(f"Download failed: {str(e)}", "danger")
-        return redirect(url_for("objects.list_objects", bucket_name=bucket_name))
+        return redirect(url_for("objects.list_objects", bucket_name=bucket_name, prefix=_parent_prefix(key)))
 
 @object_bp.route("/buckets/<bucket_name>/objects/delete/<path:key>", methods=["POST"])
 @login_required
 def delete_object(bucket_name, key):
     s3 = get_s3_client()
-    prefix = request.args.get("prefix", "")
+    prefix = request.args.get("prefix", _parent_prefix(key))
     try:
         s3.delete_object(Bucket=bucket_name, Key=key)
-        flash(f"🗑️ {key} deleted successfully from '{bucket_name}'", "danger")
+        flash(f"🗑️ {key} deleted successfully from '{bucket_name}'", "success")
     except Exception as e:
         flash(f"❌ Delete failed: {str(e)}", "danger")
     return redirect(url_for("objects.list_objects", bucket_name=bucket_name, prefix=prefix))
