@@ -1,7 +1,6 @@
 from flask import Blueprint, render_template, session, jsonify, request, flash, redirect, url_for, send_file, abort
 from helpers.auth import login_required
 import boto3
-from io import BytesIO
 from helpers.aws import get_user_type
 import botocore.exceptions
 
@@ -124,14 +123,22 @@ def list_objects(bucket_name):
 @login_required
 def download_object(bucket_name, key):
     s3 = get_s3_client()
+    body = None
     try:
         obj = s3.get_object(Bucket=bucket_name, Key=key)
-        return send_file(
-            BytesIO(obj["Body"].read()),
+        body = obj["Body"]
+        # WSGI reads the stream in chunks and closes it when the response ends.
+        response = send_file(
+            body,
             download_name=key.split("/")[-1],
-            as_attachment=True
+            as_attachment=True,
+            conditional=False,
         )
+        response.content_length = obj.get("ContentLength")
+        return response
     except Exception as e:
+        if body is not None:
+            body.close()
         flash(f"Download failed: {str(e)}", "danger")
         return redirect(url_for("objects.list_objects", bucket_name=bucket_name))
 
