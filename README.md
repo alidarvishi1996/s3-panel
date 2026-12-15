@@ -54,3 +54,23 @@ docker run --rm -itd \
   -p 5000:5000 \
   -v /root/database:/app/database \
   ghcr.io/alidarvishi1374/s3-panel:latest
+
+```
+
+### Session signing
+
+Set `S3_PANEL_SECRET_KEY` to a random secret shared by all workers of one
+deployment. Generate it once with `python -c "import secrets; print(secrets.token_hex(32))"`
+and keep it in your deployment's secret store. To pass an exported value
+to Docker, add `-e S3_PANEL_SECRET_KEY` to the run command.
+
+Without this setting, each app instance generates its own key. Restarting
+the app signs users out, and separate workers cannot share sessions.
+Rotating the key also signs out existing users.
+
+### STS permissions
+
+Open **Admin Permission** as the root account to refresh the local role
+and user lists. The panel tracks explicit IAM user ARNs from Allow
+statements. STS evaluates the actual role policy when issuing credentials.
+Use a separate deployment and database for each trusted storage endpoint.

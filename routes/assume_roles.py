@@ -2,7 +2,7 @@ from flask import Blueprint, render_template, request, session
 from helpers.auth import login_required
 import sqlite3
 import boto3
-from botocore.exceptions import ClientError
+from helpers.principals import role_user_arns
 import json
 import datetime
 from zoneinfo import ZoneInfo
@@ -14,41 +14,10 @@ DB_FILE = "database/roles.db"
 TEHRAN_TZ = ZoneInfo("Asia/Tehran")
 
 
-def get_user_arn_from_session():
-    access_key = session.get("access_key")
-    secret_key = session.get("secret_key")
-    endpoint = session.get("endpoint_url")
-    if not access_key or not secret_key or not endpoint:
-        return None
-
-    iam_client = boto3.client(
-        "iam",
-        aws_access_key_id=access_key,
-        aws_secret_access_key=secret_key,
-        endpoint_url=endpoint,
-        region_name="default"
-    )
-    try:
-        response = iam_client.get_user()
-        user = response['User']
-        return user.get('Arn', '')
-    except ClientError:
-        return None
-
-
 def user_in_principal(user_arn, principal_json):
     try:
-        statements = json.loads(principal_json)
-        for stmt in statements:
-            aws_principal = stmt.get("Principal", {}).get("AWS")
-            if isinstance(aws_principal, list):
-                if any(user_arn in arn for arn in aws_principal):
-                    return True
-            elif isinstance(aws_principal, str):
-                if user_arn in aws_principal:
-                    return True
-        return False
-    except json.JSONDecodeError:
+        return user_arn in role_user_arns(json.loads(principal_json))
+    except (TypeError, json.JSONDecodeError):
         return False
 
 
@@ -95,14 +64,9 @@ def check_expiration_before_assume(role_arn, user_arn):
         expiration = datetime.datetime.fromisoformat(latest["expiration"])
         if now < expiration:
             return "active", False
-        else:
-            expired = True
-    else:
-        expired = True
 
-    perm = assume_perm.get(user_arn, "no")
-    return ("not_exists" if not user_history else "expired"), (perm == "yes")
-
+    status = "expired" if user_history else "not_exists"
+    return status, assume_perm.get(user_arn) == "yes"
 
 
 def assume_role(role_arn, session_name, duration_seconds):
@@ -176,32 +140,39 @@ def assume_roles_page():
         session.get("endpoint_url")
     )
 
-    user_arn = get_user_arn_from_session()
+    user_arn = user_info.get("Arn")
     if not user_arn:
         error = "User information not found in session."
         roles = []
     else:
         roles = get_roles_for_user(user_arn)
 
-    if request.method == "POST":
-        role_arn = request.form.get("role_arn")
-        duration_seconds = request.form.get("duration_seconds")
-        try:
-            duration_seconds = int(duration_seconds) if duration_seconds else None
-        except ValueError:
-            duration_seconds = None
-
-        max_duration = next((r['max_session_duration'] for r in roles if r['role_arn'] == role_arn), 3600)
-        duration = duration_seconds if duration_seconds else max_duration
-
-        status, has_permission = check_expiration_before_assume(role_arn, user_arn)
-
-        if status == "active":
-            error = "Your token is still active and cannot be requested again."
-        elif not has_permission:
-            error = "You do not have permission to create a token. Please contact an admin."
-        else:
-            assumed_creds = assume_role(role_arn, "temp-session", duration)
-            register_assume(role_arn, user_arn, duration)
+    if request.method == "POST" and user_arn:
+        assumed_creds, error = request_role_token(roles, user_arn, request.form)
 
     return render_template("assume_roles.html", roles=roles, error=error, assumed_creds=assumed_creds, user_info=user_info)
+
+
+def request_role_token(roles, user_arn, form):
+    role_arn = form.get("role_arn")
+    role = next((r for r in roles if r["role_arn"] == role_arn), None)
+    if role is None:
+        return None, "This role is not available to your account."
+
+    maximum = role["max_session_duration"]
+    try:
+        duration = int(form.get("duration_seconds", maximum))
+    except (TypeError, ValueError):
+        return None, "Duration must be a whole number of seconds."
+    if not 900 <= duration <= maximum:
+        return None, f"Duration must be between 900 and {maximum} seconds."
+
+    status, has_permission = check_expiration_before_assume(role_arn, user_arn)
+    if status == "active":
+        return None, "Your token is still active and cannot be requested again."
+    if not has_permission:
+        return None, "You do not have permission to create a token. Please contact an admin."
+
+    credentials = assume_role(role_arn, "temp-session", duration)
+    register_assume(role_arn, user_arn, duration)
+    return credentials, None

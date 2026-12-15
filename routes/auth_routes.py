@@ -13,6 +13,7 @@ def login():
 
         valid, error_msg = check_credentials(access_key, secret_key, endpoint_url)
         if valid:
+            session.clear()
             session.update({
                 "logged_in": True,
                 "access_key": access_key,

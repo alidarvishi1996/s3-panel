@@ -1,5 +1,8 @@
 # routes /manage_sts_permissions.py
-from flask import Blueprint, render_template, request, jsonify, session, current_app
+from contextlib import closing
+from pathlib import Path
+from helpers.principals import role_user_arns
+from flask import abort, g, Blueprint, render_template, request, jsonify, session, current_app
 from helpers.auth import login_required
 import sqlite3
 import json
@@ -12,6 +15,7 @@ DB_FILE = "database/roles.db"
 
 # --- Database init ---
 def init_db():
+    Path(DB_FILE).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_FILE)
     cur = conn.cursor()
     cur.execute("""
@@ -59,23 +63,23 @@ def list_roles_and_users():
     for page in paginator.paginate():
         users.extend(page.get("Users", []))
 
-    valid_users = {}
-    conn = sqlite3.connect(DB_FILE)
-    cur = conn.cursor()
-    for u in users:
-        cur.execute("""
-            INSERT OR REPLACE INTO users (user_name, user_arn)
-            VALUES (?, ?)
-        """, (u["UserName"], u["Arn"]))
-        valid_users[u["Arn"]] = u["UserName"]
-    conn.commit()
-
     # --- Roles ---
     roles = []
     paginator = client.get_paginator('list_roles')
     for page in paginator.paginate():
         roles.extend(page.get("Roles", []))
 
+    with closing(sqlite3.connect(DB_FILE)) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("DELETE FROM users")
+        conn.executemany(
+            "INSERT OR REPLACE INTO users (user_name, user_arn) VALUES (?, ?)",
+            [(u["UserName"], u["Arn"]) for u in users],
+        )
+        _sync_roles(conn.cursor(), roles)
+
+
+def _sync_roles(cur, roles):
     db_roles = {r[0] for r in cur.execute("SELECT role_arn FROM roles").fetchall()}
     fetched_roles = set()
 
@@ -87,19 +91,7 @@ def list_roles_and_users():
         statements = role.get("AssumeRolePolicyDocument", {}).get("Statement", [])
         principal_json = json.dumps(statements)
 
-        # extract user ARNs
-        user_list = []
-        for stmt in statements:
-            aws_principal = stmt.get("Principal", {}).get("AWS")
-            if isinstance(aws_principal, list):
-                user_list.extend(aws_principal)
-            elif isinstance(aws_principal, str):
-                user_list.append(aws_principal)
-
-        user_list = [u for u in user_list if not u.lower().endswith(":root")]
-
-        if not user_list:
-            continue
+        user_list = sorted(role_user_arns(statements))
 
         # previous permissions
         cur.execute("SELECT assume_permission, assumed_users, assume_history FROM roles WHERE role_arn = ?", (role_arn,))
@@ -143,8 +135,6 @@ def list_roles_and_users():
     for r in to_delete:
         cur.execute("DELETE FROM roles WHERE role_arn = ?", (r,))
 
-    conn.commit()
-    conn.close()
 
 
 # --- Utility to get roles & users for template ---
@@ -174,81 +164,61 @@ def get_roles_and_users():
     conn.close()
     return roles
 
-@manage_bp.before_app_request
-def sync_roles_before_request():
-    if session.get("logged_in"):
-        user_info = get_user_type(
-            session["access_key"],
-            session["secret_key"],
-            session["endpoint_url"]
-        )
-        user_arn = user_info.get("Arn", "")
-        
-        if not user_arn:
-            current_app.logger.warning("No user ARN found in session, skipping role sync.")
-            return
+@manage_bp.before_request
+@login_required
+def require_root():
+    g.user_info = get_user_type(
+        session["access_key"], session["secret_key"], session["endpoint_url"]
+    )
+    if not (g.user_info.get("Arn") or "").endswith(":root"):
+        abort(403)
 
-        if user_arn.lower().endswith(":root"):
-            try:
-                list_roles_and_users()
-            except Exception as e:
-                current_app.logger.error(f"Failed to sync roles: {e}")
 
 @manage_bp.route("/manage_sts_permissions")
-@login_required
 def manage_sts_permissions():
-
-    user_info = get_user_type(
-        session.get("access_key"),
-        session.get("secret_key"),
-        session.get("endpoint_url")
-    )
+    try:
+        list_roles_and_users()
+    except Exception:
+        current_app.logger.exception("Failed to sync roles")
+        abort(503)
     roles = get_roles_and_users()
-    return render_template("manage_sts_permissions.html", roles=roles, user_info=user_info)
+    return render_template("manage_sts_permissions.html", roles=roles, user_info=g.user_info)
 
 
 @manage_bp.route("/update_permission", methods=["POST"])
-@login_required
 def update_permission_route():
-    data = request.json
-    role_arn = data.get("role_arn")
-    user_arn = data.get("user_arn")
-    value = data.get("value")
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not all(
+        isinstance(data.get(field), str) and data[field].strip()
+        for field in ("role_arn", "user_arn")
+    ) or data.get("value") not in ("yes", "no"):
+        return jsonify(status="error", message="Invalid permission request"), 400
 
-    conn = sqlite3.connect(DB_FILE)
-    cur = conn.cursor()
-    cur.execute("SELECT assume_permission, assumed_users, assume_history FROM roles WHERE role_arn = ?", (role_arn,))
-    row = cur.fetchone()
-    if not row:
-        return jsonify({"status": "error", "message": "Role not found"}), 404
+    role_arn, user_arn, value = data["role_arn"], data["user_arn"], data["value"]
+    with closing(sqlite3.connect(DB_FILE)) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT principal, assume_permission, assumed_users, assume_history "
+            "FROM roles WHERE role_arn = ?", (role_arn,)
+        ).fetchone()
+        if not row:
+            return jsonify(status="error", message="Role not found"), 404
 
-    assume_perm_json, assumed_users_json, assume_history_json = row
-    assume_perm = json.loads(assume_perm_json) if assume_perm_json else {}
-    assumed_users_list = json.loads(assumed_users_json) if assumed_users_json else []
-    assume_history_list = json.loads(assume_history_json) if assume_history_json else []
+        principal, permissions, users, history = row
+        assume_perm = json.loads(permissions or "{}")
+        if user_arn not in assume_perm or user_arn not in role_user_arns(json.loads(principal or "[]")):
+            return jsonify(status="error", message="User is not assigned to this role"), 400
 
-    assume_perm[user_arn] = value
+        assume_perm[user_arn] = value
+        assumed_users = json.loads(users or "[]")
+        assume_history = json.loads(history or "[]")
+        if value == "yes":
+            assumed_users = [user for user in assumed_users if user != user_arn]
+            assume_history = [h for h in assume_history if h.get("user") != user_arn]
 
-    if value.lower() == "yes":
-        if user_arn in assumed_users_list:
-            assumed_users_list.remove(user_arn)
-        assume_history_list = [h for h in assume_history_list if h.get("user") != user_arn]
-
-    cur.execute("""
-        UPDATE roles
-        SET assume_permission = ?, assumed_users = ?, assume_history = ?
-        WHERE role_arn = ?
-    """, (
-        json.dumps(assume_perm),
-        json.dumps(assumed_users_list),
-        json.dumps(assume_history_list),
-        role_arn
-    ))
-
-    conn.commit()
-    conn.close()
-    return jsonify({"status": "success"})
-
-
-# --- Initialize DB on import ---
-init_db()
+        conn.execute(
+            "UPDATE roles SET assume_permission = ?, assumed_users = ?, assume_history = ? "
+            "WHERE role_arn = ?",
+            (json.dumps(assume_perm), json.dumps(assumed_users), json.dumps(assume_history), role_arn),
+        )
+    return jsonify(status="success")

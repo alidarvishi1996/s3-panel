@@ -100,6 +100,14 @@ class LoginTests(unittest.TestCase):
             self.assertFalse(session)
         self.assertEqual(self.client.get("/buckets").status_code, 302)
 
+    def test_switching_accounts_clears_previous_bucket_cache(self):
+        with self.client.session_transaction() as session:
+            session.update(logged_in=True, access_key="previous", buckets_info=[{"Name": "old"}])
+        self.login()
+        with self.client.session_transaction() as session:
+            self.assertEqual(session["access_key"], "demo")
+            self.assertNotIn("buckets_info", session)
+
     def test_login_uses_submitted_credentials(self):
         response = self.login()
         self.session_factory.assert_called_once_with(
