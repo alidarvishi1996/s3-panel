@@ -1,10 +1,10 @@
 <form class="user" method="POST" action="{{ url_for('auth.login') }}">
     <input type="hidden" name="next" value="{{ next or '' }}">
     <div class="form-group">
-        <input type="text" class="form-control form-control-user" name="access_key" placeholder="Access key">
+        <input type="text" class="form-control form-control-user" name="access_key" placeholder="Access key" required>
     </div>
     <div class="form-group">
-        <input type="password" class="form-control form-control-user" name="secret_key" placeholder="Secret key">
+        <input type="password" class="form-control form-control-user" name="secret_key" placeholder="Secret key" required>
     </div>
     <div class="form-group">
         <input type="text" class="form-control form-control-user" name="endpoint_url" placeholder="Endpoint Url">

@@ -12,6 +12,10 @@ def is_valid_url(url):
 
 
 def check_credentials(access_key=None, secret_key=None, endpoint_url=None, region_name=""):
+    # Never fall back to the server's AWS credentials for a panel login.
+    if not (access_key and access_key.strip() and secret_key and secret_key.strip()):
+        return False, "Access key and secret key are required."
+
     if endpoint_url and not is_valid_url(endpoint_url):
         return False, "Endpoint URL is invalid!, please use http or https"
 
@@ -19,7 +23,7 @@ def check_credentials(access_key=None, secret_key=None, endpoint_url=None, regio
         boto_sess = boto3.Session(
             aws_access_key_id=access_key,
             aws_secret_access_key=secret_key,
-        ) if access_key and secret_key else boto3.Session()
+        )
 
         iam = boto_sess.client("iam", endpoint_url=endpoint_url, region_name=region_name)
 
