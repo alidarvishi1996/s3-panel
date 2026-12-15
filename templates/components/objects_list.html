@@ -37,6 +37,18 @@
     </div>
 </div>
 
+{% if current_token or next_token %}
+<nav class="mb-3 d-flex align-items-center" aria-label="S3 results">
+    {% if current_token %}
+    <a class="btn btn-outline-secondary btn-sm mr-2" href="{{ url_for('objects.list_objects', bucket_name=bucket_name, prefix=prefix) }}">First batch</a>
+    {% endif %}
+    {% if next_token %}
+    <a class="btn btn-outline-primary btn-sm mr-2" rel="next" href="{{ url_for('objects.list_objects', bucket_name=bucket_name, prefix=prefix, continuation_token=next_token) }}">Next batch</a>
+    {% endif %}
+    <small class="text-muted">Search and page numbers apply to this batch.</small>
+</nav>
+{% endif %}
+
 <!-- Search -->
 <div class="mb-3">
     <input type="text" id="searchInput" class="form-control" placeholder="Search folders and files...">
@@ -59,7 +71,7 @@
             </thead>
             <tbody>
                 {% for folder in folders %}
-                <tr class="folder-row animate__animated animate__fadeInLeft">
+                <tr data-name="{{ folder }}" class="folder-row animate__animated animate__fadeInLeft">
                     <td><i class="fas fa-folder folder-icon"></i> 
                         <a href="{{ url_for('objects.list_objects', bucket_name=bucket_name, prefix=prefix + folder + '/') }}">{{ folder }}</a>
                     </td>
@@ -69,7 +81,7 @@
                 </tr>
                 {% endfor %}
                 {% for file in files %}
-                <tr class="file-row animate__animated animate__fadeInRight">
+                <tr data-name="{{ file.Key[prefix|length:] }}" class="file-row animate__animated animate__fadeInRight">
                     <td><i class="fas fa-file file-icon"></i> {{ file.Key }}</td>
                     <td>{{ file.Size }}</td>
                     <td>{{ file.LastModified.strftime("%Y-%m-%d %H:%M:%S") if file.LastModified else '-' }}</td>

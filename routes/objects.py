@@ -88,8 +88,15 @@ def list_objects(bucket_name):
         return redirect(url_for("objects.list_objects", bucket_name=bucket_name, prefix=prefix))
 
     files, folders = [], set()
+    token = request.args.get("continuation_token")
+    next_token = None
+    params = {"Bucket": bucket_name, "Prefix": prefix, "Delimiter": "/"}
+    if token:
+        params["ContinuationToken"] = token
     try:
-        response = s3.list_objects_v2(Bucket=bucket_name, Prefix=prefix, Delimiter="/")
+        response = s3.list_objects_v2(**params)
+        if response.get("IsTruncated"):
+            next_token = response.get("NextContinuationToken")
 
         for folder_prefix in response.get("CommonPrefixes", []):
             folder_name = folder_prefix.get("Prefix", "").rstrip("/").split("/")[-1]
@@ -113,7 +120,9 @@ def list_objects(bucket_name):
         "objects.html",
         bucket_name=bucket_name,
         files=files,
-        folders=list(folders),
+        folders=sorted(folders),
+        current_token=token,
+        next_token=next_token,
         prefix=prefix,
         user_info=user_info
     )

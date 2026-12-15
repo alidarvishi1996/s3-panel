@@ -6,21 +6,13 @@
         // Objects table pagination + search
         // -------------------------
         const $table = $("#objectTable");
-        let $rows = $table.find("tbody tr");
+        const $rows = $table.find("tbody tr");
         const $pagination = $("#pagination");
         const $rowsPerPageSelect = $("#rowsPerPageSelect");
         let currentPage = 1;
         let rowsPerPage = parseInt($rowsPerPageSelect.val() || 10);
 
         function renderTable(filteredRows){
-            filteredRows = filteredRows || $rows.filter(function(){ return $(this).is(':visible') || true; });
-            // if filteredRows is jQuery set from search, use it; otherwise use all rows
-            if(filteredRows.length === 0 && $rows.length > 0){
-                // nothing matched — hide all and render empty pagination
-                $rows.hide();
-                renderPagination(filteredRows);
-                return;
-            }
             const start = (currentPage-1)*rowsPerPage;
             const end = start + rowsPerPage;
             $rows.hide();
@@ -54,27 +46,20 @@
             nextLi.append(nextA); $pagination.append(nextLi);
         }
 
-        renderTable($rows);
+        function filterObjects(){
+            const query = ($("#searchInput").val() || "").toLowerCase();
+            currentPage = 1;
+            renderTable($rows.filter(function(){
+                return this.dataset.name.toLowerCase().includes(query);
+            }));
+        }
 
+        filterObjects();
         $rowsPerPageSelect.change(function(){
-            rowsPerPage = parseInt($(this).val());
-            currentPage = 1;
-            // if a search/filter is active, use filtered rows
-            const val = $("#searchInput").val();
-            if(val && val.length){
-                const $filteredRows = $rows.filter(function(){ return $(this).text().toLowerCase().indexOf(val.toLowerCase()) > -1; });
-                renderTable($filteredRows);
-            } else {
-                renderTable($rows);
-            }
+            rowsPerPage = parseInt($(this).val(), 10);
+            filterObjects();
         });
-
-        $("#searchInput").on("keyup", function(){
-            const val = $(this).val().toLowerCase();
-            const $filteredRows = $rows.filter(function(){ return $(this).text().toLowerCase().indexOf(val) > -1; });
-            currentPage = 1;
-            renderTable($filteredRows);
-        });
+        $("#searchInput").on("input", filterObjects);
 
         // -------------------------
         // Buckets cards pagination + search
@@ -120,23 +105,20 @@
             nextLi.append(nextA); $bucketsPagination.append(nextLi);
         }
 
-        renderBuckets();
+        function filterBuckets(){
+            const query = ($("#bucketSearchInput").val() || "").toLowerCase();
+            currentBucketPage = 1;
+            renderBuckets($buckets.filter(function(){
+                return $(this).find("h6.card-title").text().toLowerCase().includes(query);
+            }));
+        }
 
+        filterBuckets();
         $bucketsPerPageSelect.change(function(){
-            bucketsPerPage = parseInt($(this).val());
-            currentBucketPage = 1;
-            renderBuckets();
+            bucketsPerPage = parseInt($(this).val(), 10);
+            filterBuckets();
         });
-
-        $("#bucketSearchInput").on("keyup", function(){
-            const val = $(this).val().toLowerCase();
-            const $filteredBuckets = $buckets.filter(function(){
-                const name = $(this).find("h6.card-title").text().toLowerCase();
-                return name.indexOf(val) > -1;
-            });
-            currentBucketPage = 1;
-            renderBuckets($filteredBuckets);
-        });
+        $("#bucketSearchInput").on("input", filterBuckets);
 
         // -------------------------
         // Upload modal logic (Bootstrap 4: use .modal())
