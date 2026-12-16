@@ -1,3 +1,5 @@
+from contextlib import closing
+from flask import Response
 from flask import Blueprint, render_template, request, jsonify, session
 from helpers.auth import login_required
 from helpers.aws import get_user_type
@@ -53,14 +55,17 @@ def list_objects():
 @s3_select_bp.route("/run-query", methods=["POST"])
 @login_required
 def run_query():
-    data = request.json
-    bucket = data.get("bucket")
-    key = data.get("key")
-    expression = data.get("expression")
-    delimiter = data.get("delimiter", ",")
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not all(
+        isinstance(data.get(field), str) and data[field].strip()
+        for field in ("bucket", "key", "expression")
+    ):
+        return "Bucket, key and expression are required.", 400
 
-    if not bucket or not key or not expression:
-        return "Error: bucket, key, and expression are required!", 400
+    bucket, key, expression = data["bucket"], data["key"], data["expression"]
+    delimiter = data.get("delimiter", ",")
+    if not isinstance(delimiter, str) or len(delimiter) != 1 or delimiter in "\r\n\x00":
+        return "Expected a single CSV field delimiter.", 400
 
     s3 = get_s3_client()
     try:
@@ -85,11 +90,17 @@ def run_query():
             }
         )
 
-        output = ""
-        for event in response["Payload"]:
-            if "Records" in event:
-                output += event["Records"]["Payload"].decode("utf-8")
+        # Records can split a UTF-8 character across two events.
+        output = bytearray()
+        with closing(response["Payload"]) as events:
+            for event in events:
+                if "Records" in event:
+                    output.extend(event["Records"]["Payload"])
+                if "End" in event:
+                    break
+            else:
+                return "Incomplete query result.", 502
 
-        return output
-    except Exception as e:
-        return f"Error: {str(e)}", 500
+        return Response(bytes(output), mimetype="text/plain")
+    except Exception:
+        return "Unable to complete the S3 Select query.", 502

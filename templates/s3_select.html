@@ -356,6 +356,7 @@ form.addEventListener('submit', async e => {
   e.preventDefault();
   spinner.classList.remove('d-none');
   submitText.textContent = 'Running...';
+  currentResult = '';
   resultHead.innerHTML = '';
   resultBody.innerHTML = '';
   const data = { bucket:bucketSelect.value, key:keySelect.value,
@@ -363,6 +364,7 @@ form.addEventListener('submit', async e => {
   try {
     const res = await fetch('/run-query',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
     const text = await res.text();
+    if (!res.ok) throw new Error(text);
     currentResult = text;
 
     // Parse CSV result to table
