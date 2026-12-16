@@ -55,3 +55,16 @@ class DashboardTests(unittest.TestCase):
         result = self.overview(interrupted(), [{"Groups": []}])
         self.assertIsNone(result["iam_users_count"])
         self.assertEqual(result["iam_groups_count"], 0)
+
+    def test_chart_request_supplies_sizes_and_object_counts_together(self):
+        with patch("routes.bucket_routes.get_user_type", return_value={"type": "IAM User"}):
+            page = self.client.get("/home").data
+        self.assertNotIn(b"/api/object_count_data", page)
+        self.assertIn(b"/api/bucket_data", page)
+        with patch("helpers.dashboard.get_s3_client") as s3, \
+                patch("helpers.dashboard.get_bucket_size_and_count", return_value=(1024, 7)) as scan:
+            s3.return_value.list_buckets.return_value = {"Buckets": [{"Name": "logs"}, {"Name": "docs"}]}
+            result = self.client.get("/api/bucket_data?search=LOG").get_json()
+        scan.assert_called_once_with("logs")
+        self.assertEqual(result[0]["Object_Count"], 7)
+        self.assertEqual(result[0]["Size_Bytes"], 1024)

@@ -347,16 +347,12 @@
 
     // Load all data
     function loadAllData() {
-        const searchFilter = $('#searchInput').val().trim();
-        loadOverviewStats(); 
-        loadBucketData(searchFilter);
-        loadObjectCountData(searchFilter);
+        loadOverviewStats();
+        loadChartData();
     }
 
     function loadChartData() {
-        const searchFilter = $('#searchInput').val().trim();
-        loadBucketData(searchFilter);
-        loadObjectCountData(searchFilter);
+        loadBucketData($('#searchInput').val().trim());
     }
 
     function loadOverviewStats() {
@@ -384,35 +380,22 @@
 
     // Load bucket data (for size charts and table)
     function loadBucketData(searchFilter = '') {
-        $('#loadingTable').show();
+        $('#objectCountChart').text('Loading object count data...');
+        $('#loadingTable').text('Loading bucket data...').show();
         $('#dataTable').hide();
         
         $.getJSON('{{ url_for("bucket.api_bucket_data") }}', { search: searchFilter })
             .done(function(data) {
                 updateCharts(data);
+                updateObjectCountChart(data);
                 updateTable(data);
                 $('#resultCount').text(data.length);
-                
-                loadOverviewStats();
+
             })
             .fail(function(xhr) {
                 const errorMsg = xhr.responseJSON?.error || 'Error loading bucket data';
-                $('#loadingTable').html('<div class="text-danger">Error: ' + errorMsg + '</div>');
-                showStatus(errorMsg, 'error');
-            });
-    }
-
-    // Load object count data
-    function loadObjectCountData(searchFilter = '') {
-        $('#objectCountChart').html('<div class="loading">Loading object count data...</div>');
-        
-        $.getJSON('{{ url_for("bucket.api_object_count_data") }}', { search: searchFilter })
-            .done(function(data) {
-                updateObjectCountChart(data);
-            })
-            .fail(function(xhr) {
-                const errorMsg = xhr.responseJSON?.error || 'Error loading object count data';
-                $('#objectCountChart').html('<div class="loading text-danger">Error: ' + errorMsg + '</div>');
+                $('#objectCountChart').text(errorMsg);
+                $('#loadingTable').text(errorMsg);
                 showStatus(errorMsg, 'error');
             });
     }
@@ -583,7 +566,7 @@
         // Search on Enter key
         $('#searchInput').keypress(function(e) {
             if (e.which === 13) { // Enter key
-                loadAllData();
+                loadChartData();
             }
         });
 
