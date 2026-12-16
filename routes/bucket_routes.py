@@ -80,52 +80,11 @@ def api_object_count_data():
 @bucket_bp.route("/home")
 @login_required
 def home():
-    bucket_data = get_bucket_data("")
-    bucket_count = len(bucket_data)
-    
-    total_size_gb = sum(bucket["Size_GB"] for bucket in bucket_data)
-    total_size_mb = total_size_gb * 1024 
-    
-    # User info
+    # The dashboard requests its overview and charts after the page loads.
     user_info = get_user_type(
-        session["access_key"], 
-        session["secret_key"], 
-        session["endpoint_url"]
+        session["access_key"], session["secret_key"], session["endpoint_url"]
     )
-
-    # IAM Client
-    iam_client = get_iam_client(
-        session["access_key"],
-        session["secret_key"],
-        session["endpoint_url"]
-    )
-
-    # IAM Users count
-    try:
-        users_resp = iam_client.list_users()
-        iam_users_count = len(users_resp.get("Users", []))
-    except Exception as e:
-        print(f"Error fetching IAM users: {e}")
-        iam_users_count = 0
-
-    # IAM Groups count
-    try:
-        groups_resp = iam_client.list_groups()
-        iam_groups_count = len(groups_resp.get("Groups", []))
-    except Exception as e:
-        print(f"Error fetching IAM groups: {e}")
-        iam_groups_count = 0
-
-    return render_template(
-        "index.html", 
-        bucket_count=bucket_count, 
-        total_size=round(total_size_mb, 2),  # نمایش به مگابایت
-        iam_users_count=iam_users_count,
-        iam_groups_count=iam_groups_count,
-        user_info=user_info,
-        dashboard_api_bucket_url=url_for("bucket.api_bucket_data"),
-        dashboard_api_object_count_url=url_for("bucket.api_object_count_data")
-    )
+    return render_template("index.html", user_info=user_info)
 
 
 @bucket_bp.route("/buckets")
