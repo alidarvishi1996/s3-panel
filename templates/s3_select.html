@@ -271,6 +271,7 @@
             <!-- Result -->
             <div class="mt-4">
               <label>Result</label>
+              <div id="resultNotice" role="status"></div>
               <div id="resultContainer">
                 <table class="result-table">
                   <thead id="resultHead"></thead>
@@ -315,6 +316,7 @@ const downloadBtn = document.getElementById('downloadBtn');
 const downloadText = document.getElementById('downloadText');
 const downloadSpinner = document.getElementById('downloadSpinner');
 const customAlert = document.getElementById('customAlert');
+const resultNotice = document.getElementById('resultNotice');
 const resultHead = document.getElementById('resultHead');
 const resultBody = document.getElementById('resultBody');
 
@@ -357,23 +359,33 @@ form.addEventListener('submit', async e => {
   spinner.classList.remove('d-none');
   submitText.textContent = 'Running...';
   currentResult = '';
-  resultHead.innerHTML = '';
-  resultBody.innerHTML = '';
-  const data = { bucket:bucketSelect.value, key:keySelect.value,
+  resultNotice.textContent = '';
+  resultHead.replaceChildren();
+  resultBody.replaceChildren();
+  const data = { bucket:bucketSelect.value, key:keySelect.value, preview:true,
                  expression:form.expression.value, delimiter:form.delimiter.value||',' };
   try {
     const res = await fetch('/run-query',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
-    const text = await res.text();
-    if (!res.ok) throw new Error(text);
-    currentResult = text;
+    if (!res.ok) throw new Error(await res.text());
+    const result = await res.json();
+    currentResult = result.csv;
+    resultNotice.textContent = result.notice;
 
-    // Parse CSV result to table
-    const rows = text.trim().split("\n").map(r => r.split(data.delimiter));
-    if (rows.length > 0) {
-      resultHead.innerHTML = "<tr>" + rows[0].map(c=>"<th>"+c+"</th>").join("") + "</tr>";
-      rows.slice(1).forEach(r => {
-        resultBody.innerHTML += "<tr>" + r.map(c=>"<td>"+c+"</td>").join("") + "</tr>";
-      });
+    // S3 Select returns data records without a header row.
+    const columns = Math.max(0, ...result.rows.map(row => row.length));
+    if (columns) {
+      const header = resultHead.insertRow();
+      for (let i = 1; i <= columns; i++) {
+        const cell = document.createElement('th');
+        cell.textContent = 'Column ' + i;
+        header.appendChild(cell);
+      }
+    }
+    for (const values of result.rows) {
+      const row = resultBody.insertRow();
+      for (const value of values) {
+        row.insertCell().textContent = value;
+      }
     }
   } catch(err){ showAlert('Query error: '+err.message); }
   finally { spinner.classList.add('d-none'); submitText.textContent = 'Run Query'; }

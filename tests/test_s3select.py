@@ -51,3 +51,33 @@ class SelectTests(unittest.TestCase):
             with self.subTest(data=data):
                 self.assertEqual(self.client.post("/run-query", json=data).status_code, 400)
         self.s3.select_object_content.assert_not_called()
+
+    def preview(self, text, delimiter=","):
+        self.events.__iter__.return_value = [
+            {"Records": {"Payload": text.encode()}}, {"End": {}},
+        ]
+        response = self.client.post("/run-query", json=self.query | {
+            "preview": True, "delimiter": delimiter,
+        })
+        result = response.get_json()
+        self.assertEqual(result["csv"], text)
+        return result
+
+    def test_preview_handles_quoted_delimiters_newlines_and_quotes(self):
+        result = self.preview('"a;b";"two\nlines";"say ""hello"""\r\n', ";")
+        self.assertEqual(result["rows"], [["a;b", "two\nlines", 'say "hello"']])
+
+    def test_empty_result_has_no_phantom_header(self):
+        result = self.preview("")
+        self.assertEqual(result["rows"], [])
+        self.assertTrue(result["notice"])
+
+    def test_preview_limit_does_not_truncate_download(self):
+        result = self.preview("x,y\n" * 201)
+        self.assertEqual(len(result["rows"]), 200)
+        self.assertIn("200", result["notice"])
+
+    def test_invalid_csv_still_allows_download(self):
+        result = self.preview('"unfinished')
+        self.assertEqual(result["rows"], [])
+        self.assertIn("unavailable", result["notice"])

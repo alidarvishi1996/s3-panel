@@ -1,6 +1,9 @@
+import csv
 from contextlib import closing
-from flask import Response
-from flask import Blueprint, render_template, request, jsonify, session
+from io import StringIO
+from itertools import islice
+
+from flask import Response, Blueprint, render_template, request, jsonify, session
 from helpers.auth import login_required
 from helpers.aws import get_user_type
 import boto3
@@ -52,6 +55,25 @@ def list_objects():
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
+PREVIEW_ROWS = 200
+
+
+def csv_preview(output, delimiter):
+    text = output.decode("utf-8")
+    try:
+        reader = csv.reader(StringIO(text, newline=""), delimiter=delimiter, strict=True)
+        rows = list(islice(reader, PREVIEW_ROWS + 1))
+    except csv.Error:
+        return jsonify(csv=text, rows=[], notice="Preview unavailable. Download the CSV to view the result.")
+
+    notice = ""
+    if not rows:
+        notice = "No rows returned."
+    elif len(rows) > PREVIEW_ROWS:
+        notice = f"Showing the first {PREVIEW_ROWS} rows. Download the CSV for all rows."
+    return jsonify(csv=text, rows=rows[:PREVIEW_ROWS], notice=notice)
+
+
 @s3_select_bp.route("/run-query", methods=["POST"])
 @login_required
 def run_query():
@@ -101,6 +123,8 @@ def run_query():
             else:
                 return "Incomplete query result.", 502
 
+        if data.get("preview") is True:
+            return csv_preview(output, delimiter)
         return Response(bytes(output), mimetype="text/plain")
     except Exception:
         return "Unable to complete the S3 Select query.", 502
