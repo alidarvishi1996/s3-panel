@@ -1,6 +1,8 @@
 import unittest
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+from botocore.exceptions import ClientError
 
 from app import create_app
 
@@ -26,3 +28,30 @@ class DashboardTests(unittest.TestCase):
         self.iam.assert_not_called()
         self.assertIn(b'id="totalSizeValue">&mdash;', response.data)
         self.assertIn(b"/api/overview_stats", response.data)
+
+    def overview(self, users, groups):
+        def paginator(operation):
+            pages = {"list_users": users, "list_groups": groups}
+            return Mock(paginate=Mock(return_value=pages[operation]))
+
+        self.iam.return_value.get_paginator.side_effect = paginator
+        with patch("routes.bucket_routes.get_s3_client") as s3:
+            s3.return_value.list_buckets.return_value = {"Buckets": []}
+            response = self.client.get("/api/overview_stats")
+        self.assertEqual(response.status_code, 200)
+        return response.get_json()
+
+    def test_overview_counts_all_iam_pages(self):
+        result = self.overview([{"Users": [{}]}, {"Users": [{}, {}]}],
+                               [{"Groups": [{}]}, {"Groups": [{}]}])
+        self.assertEqual(result["iam_users_count"], 3)
+        self.assertEqual(result["iam_groups_count"], 2)
+
+    def test_incomplete_count_is_distinct_from_empty_group_list(self):
+        def interrupted():
+            yield {"Users": [{}]}
+            raise ClientError({"Error": {"Code": "AccessDenied"}}, "ListUsers")
+
+        result = self.overview(interrupted(), [{"Groups": []}])
+        self.assertIsNone(result["iam_users_count"])
+        self.assertEqual(result["iam_groups_count"], 0)

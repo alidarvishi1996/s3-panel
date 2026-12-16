@@ -10,6 +10,14 @@ import botocore.exceptions
 
 bucket_bp = Blueprint("bucket", __name__)
 
+def _iam_count(client, operation, field):
+    try:
+        pages = client.get_paginator(operation).paginate()
+        return sum(len(page.get(field, [])) for page in pages)
+    except (botocore.exceptions.BotoCoreError, ClientError):
+        return None
+
+
 @bucket_bp.route("/api/overview_stats", methods=["GET"])
 @login_required
 def api_overview_stats():
@@ -31,18 +39,9 @@ def api_overview_stats():
             session["endpoint_url"]
         )
         
-        try:
-            users_resp = iam_client.list_users()
-            iam_users_count = len(users_resp.get("Users", []))
-        except Exception:
-            iam_users_count = 0
-        
-        try:
-            groups_resp = iam_client.list_groups()
-            iam_groups_count = len(groups_resp.get("Groups", []))
-        except Exception:
-            iam_groups_count = 0
-        
+        iam_users_count = _iam_count(iam_client, "list_users", "Users")
+        iam_groups_count = _iam_count(iam_client, "list_groups", "Groups")
+
         return jsonify({
             "bucket_count": bucket_count,
             "total_size_mb": round(total_size_mb, 2),

@@ -376,9 +376,9 @@
         
         $('#totalSizeValue').text(data.total_size_mb ? data.total_size_mb.toFixed(2) + ' MB' : '0 MB');
         
-        $('#iamGroupsValue').text(data.iam_groups_count || 0);
+        $('#iamGroupsValue').text(data.iam_groups_count ?? '—');
         
-        $('#iamUsersValue').text(data.iam_users_count || 0);
+        $('#iamUsersValue').text(data.iam_users_count ?? '—');
         
     }
 
